@@ -16,6 +16,9 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # ========== 每日任务刷新（05:00）==========
 0 5 * * * cd $ANIMA_SKILL_DIR && python3 -c "from anima_tools import quest_daily_status; quest_daily_status('$AGENT_NAME')" >> $LOG_DIR/quests.log 2>&1
 
+# ========== 团队排行榜生成（00:00）==========
+0 0 * * * cd $ANIMA_SKILL_DIR && python3 -c "from core.team_ranking import TeamRankingGenerator; TeamRankingGenerator().run()" >> $LOG_DIR/ranking.log 2>&1
+
 # ========== 认知画像生成（06:00）==========
 0 6 * * * cd $ANIMA_HOME/core && python3 cognitive_profile.py "$AGENT_NAME" >> $LOG_DIR/profile.log 2>&1
 
