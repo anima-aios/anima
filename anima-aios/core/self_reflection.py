@@ -144,6 +144,27 @@ class SelfReflectionEngine:
         """
         questions = questions or self.STANDARD_QUESTIONS
         
+        # Validate inputs
+        if not isinstance(task_id, str) or not task_id.strip():
+            raise ValueError("task_id must be a non-empty string")
+        
+        if not isinstance(task_context, dict):
+            raise ValueError("task_context must be a dictionary")
+        
+        if not isinstance(task_result, dict):
+            raise ValueError("task_result must be a dictionary")
+        
+        # Validate task_result keys
+        if 'success' not in task_result:
+            raise ValueError("task_result must contain 'success' key")
+        
+        if not isinstance(task_result.get('success'), bool):
+            raise ValueError("task_result['success'] must be a boolean")
+        
+        efficiency = task_result.get('efficiency', 1.0)
+        if not isinstance(efficiency, (int, float)) or not (0 <= efficiency <= 1):
+            raise ValueError(f"task_result['efficiency'] must be between 0 and 1, got {efficiency}")
+        
         # Generate question prompts
         question_answers = self._generate_questions(questions, task_context, task_result)
         

@@ -4,7 +4,7 @@ Enables continuous work and active service capability
 """
 from enum import Enum
 from dataclasses import dataclass, field
-from typing import List, Dict, Optional, Set
+from typing import List, Dict, Optional, Set, Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 import json
@@ -156,6 +156,34 @@ class TaskQueueManager:
         import uuid
         return str(uuid.uuid4())[:8]
     
+    def _has_circular_dependency(self, task_id: str, visited: Set[str] = None) -> bool:
+        """
+        Detect circular dependency.
+        
+        Args:
+            task_id: Task ID to check
+            visited: Set of visited task IDs (for recursion)
+            
+        Returns:
+            True if circular dependency exists
+        """
+        if visited is None:
+            visited = set()
+        
+        if task_id in visited:
+            return True
+        
+        visited.add(task_id)
+        task = self.tasks.get(task_id)
+        
+        if task and task.depends_on:
+            for dep_id in task.depends_on:
+                if dep_id in self.tasks:  # Only check existing tasks
+                    if self._has_circular_dependency(dep_id, visited.copy()):
+                        return True
+        
+        return False
+    
     def add_task(
         self,
         title: str,
@@ -185,6 +213,17 @@ class TaskQueueManager:
             depends_on=depends_on or [],
             assigned_to=assigned_to
         )
+        
+        # Check for circular dependency
+        if depends_on:
+            for dep_id in depends_on:
+                temp_task = Task(id=task.id, title=task.title, depends_on=depends_on)
+                temp_tasks_backup = self.tasks.copy()
+                self.tasks[task.id] = temp_task
+                if self._has_circular_dependency(task.id):
+                    self.tasks = temp_tasks_backup
+                    raise ValueError(f"Circular dependency detected: {task.id} depends on {dep_id}")
+                self.tasks.pop(task.id, None)
         
         self.tasks[task.id] = task
         self._update_queue_file()
@@ -408,7 +447,7 @@ class ProactiveHeartbeat:
         agent_id: str,
         agent_name: str,
         has_human_messages: bool = False,
-        check_callback: Optional[callable] = None
+        check_callback: Optional[Callable] = None
     ) -> Dict:
         """
         Run proactive heartbeat
