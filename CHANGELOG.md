@@ -4,9 +4,21 @@ All notable changes to Anima AIOS will be documented in this file.
 
 ## [Unreleased]
 
-### v6.2.4 (in development)
+### v6.2.4 (2026-03-29)
 - Hook system infrastructure
+  - HookManager: Unified hook framework
+  - HookStore: SQLite-based persistence
+  - Built-in hooks: learning_logger, auth_check, error_handler
+  - Triggers: PRE_EXECUTE, POST_EXECUTE, ON_ERROR, ON_SUCCESS
+  - Priority ordering: CRITICAL > HIGH > MEDIUM > LOW
+  - Timeout and retry support
 - Learning log system
+  - LearningLogger: Standardized learning behavior logging
+  - LearningExtractor: Pattern-based learning from memory files
+  - Categories: CORRECTION, INSIGHT, KNOWLEDGE_GAP, BEST_PRACTICE, ERROR
+  - .learnings/ directory sync (compatible with self-improving-agent)
+  - HookLearningBridge: Hook system integration
+- Integration tests: All 4 phases passed
 
 ### v6.2.3 (2026-03-26)
 - Documentation transparency improvements
