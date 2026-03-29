@@ -348,14 +348,13 @@ class LearningLogger:
         
         # Simple parsing - extract entries
         entries = []
-        current_entry = {}
         current_lines = []
         in_entry = False
         
         for line in content.split("\n"):
             if line.startswith("### ["):
                 # Save previous entry
-                if current_entry and current_lines:
+                if current_lines:
                     entries.append(self._parse_entry(current_lines))
                 
                 # Start new entry
@@ -365,7 +364,7 @@ class LearningLogger:
                 current_lines.append(line)
         
         # Don't forget the last entry
-        if current_entry and current_lines:
+        if current_lines:
             entries.append(self._parse_entry(current_lines))
         
         # Return most recent
