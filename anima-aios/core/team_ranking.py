@@ -104,7 +104,7 @@ class TeamRankingGenerator:
         for dim in dimensions:
             rankings[f"dimension_{dim}"] = sorted(
                 [a for a in agents if dim in a.get("dimensions", {})],
-                key=lambda x: x["dimensions"].get(dim, {}).get("normalized", 0),
+                key=lambda x: x["dimensions"].get(dim, {}).get("score", 0),
                 reverse=True
             )
         
@@ -163,7 +163,7 @@ class TeamRankingGenerator:
 |------|-------|------|
 """
             for i, agent in enumerate(rankings[f"dimension_{dim}"][:10], 1):
-                score = agent["dimensions"].get(dim, {}).get("normalized", 0)
+                score = agent["dimensions"].get(dim, {}).get("score", 0)
                 md += f"| {i} | {agent['name']} | {score:.1f} |\n"
         
         md += f"""
