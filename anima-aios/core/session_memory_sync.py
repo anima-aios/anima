@@ -19,10 +19,16 @@ Version: 6.3.1
 import json
 import os
 import sqlite3
+import hashlib
 from pathlib import Path
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Tuple
 from collections import defaultdict
+
+
+def _content_hash(content: str) -> str:
+    """计算内容的 MD5 哈希（用于去重）"""
+    return hashlib.md5(content.encode('utf-8')).hexdigest()[:16]
 
 
 class SessionMemorySync:
@@ -71,6 +77,14 @@ class SessionMemorySync:
                 last_sync_time TEXT
             )
         """)
+        
+        # 创建已同步消息表（用于去重）
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS synced_messages (
+                content_hash TEXT PRIMARY KEY,
+                synced_at TEXT
+            )
+        """)
         conn.commit()
         conn.close()
     
@@ -97,6 +111,29 @@ class SessionMemorySync:
         conn.commit()
         conn.close()
     
+    def is_message_synced(self, content_hash: str) -> bool:
+        """检查消息是否已同步（用于去重）"""
+        conn = sqlite3.connect(str(self.sync_db))
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT 1 FROM synced_messages WHERE content_hash = ?",
+            (content_hash,)
+        )
+        row = cursor.fetchone()
+        conn.close()
+        return row is not None
+    
+    def mark_message_synced(self, content_hash: str):
+        """标记消息已同步"""
+        conn = sqlite3.connect(str(self.sync_db))
+        cursor = conn.cursor()
+        cursor.execute("""
+            INSERT OR IGNORE INTO synced_messages (content_hash, synced_at)
+            VALUES (?, ?)
+        """, (content_hash, datetime.now().isoformat()))
+        conn.commit()
+        conn.close()
+    
     def extract_conversations(self, session_file: Path) -> List[Dict]:
         """
         从 session JSONL 提取对话
@@ -105,7 +142,7 @@ class SessionMemorySync:
             session_file: session 文件路径
         
         Returns:
-            [{'role': 'user/assistant', 'content': str, 'timestamp': str}, ...]
+            [{'role': 'user/assistant', 'content': str, 'timestamp': str, 'content_hash': str}, ...]
         """
         conversations = []
         last_line = self.get_last_sync_line(str(session_file))
@@ -181,6 +218,17 @@ class SessionMemorySync:
         if not conversations:
             return
         
+        # 去重：只处理未同步的消息
+        new_conversations = []
+        for conv in conversations:
+            content_hash = _content_hash(conv['content'])
+            if not self.is_message_synced(content_hash):
+                new_conversations.append(conv)
+                self.mark_message_synced(content_hash)
+        
+        if not new_conversations:
+            return
+        
         # 获取日期
         today = datetime.now().strftime('%Y-%m-%d')
         memory_dir = self.base_scanner.facts_base / agent_name / "memory"
@@ -190,7 +238,7 @@ class SessionMemorySync:
         
         # 构建追加内容
         entries = []
-        for conv in conversations:
+        for conv in new_conversations:
             role_label = "用户" if conv['role'] == 'user' else "Agent"
             timestamp = conv.get('timestamp', '')
             if timestamp:
@@ -215,7 +263,7 @@ class SessionMemorySync:
             f.write('\n\n'.join(entries))
             f.write('\n')
         
-        print(f"✅ {agent_name}: 追加 {len(conversations)} 条对话到 {memory_file.name}")
+        print(f"✅ {agent_name}: 追加 {len(new_conversations)} 条对话到 {memory_file.name}")
     
     def scan_and_sync_all(self) -> Dict[str, int]:
         """
