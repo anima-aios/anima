@@ -7,7 +7,7 @@ Anima AIOS v6.3.1 - Session Memory Sync
 替代之前的实时 Hook（避免 I/O 打挂服务器）。
 
 三重触发机制：
-1. 定时扫描（默认 5 分钟）
+1. 定时扫描（默认 60 分钟）
 2. OpenClaw compaction 前（memoryFlush）
 3. session 结束时（/new 或 /reset）
 
@@ -15,6 +15,15 @@ Author: 清禾
 Date: 2026-04-02
 Version: 6.3.1
 """
+
+# 支持直接运行时的相对导入
+if __name__ == '__main__':
+    import sys
+    from pathlib import Path
+    core_dir = Path(__file__).parent
+    project_dir = core_dir.parent
+    if str(project_dir) not in sys.path:
+        sys.path.insert(0, str(project_dir))
 
 import json
 import os
@@ -53,7 +62,10 @@ class SessionMemorySync:
             facts_base: Facts 基础目录
             sync_interval_minutes: 同步间隔（分钟）
         """
-        from .session_scanner import SessionScanner
+        try:
+            from .session_scanner import SessionScanner
+        except ImportError:
+            from session_scanner import SessionScanner
         self.base_scanner = SessionScanner(openclaw_base, facts_base)
         self.sync_interval = sync_interval_minutes * 60  # 转为秒
         

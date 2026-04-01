@@ -6,7 +6,7 @@ Anima AIOS v6.3.1 - Memory Cron Scheduler
 定时调度器，定期触发 session 记忆同步。
 
 支持：
-- 定时同步（默认 5 分钟）
+- 定时同步（默认 60 分钟）
 - 独立进程运行
 - 与 OpenClaw cron 集成
 
@@ -15,9 +15,18 @@ Date: 2026-04-02
 Version: 6.3.1
 """
 
+# 支持直接运行时的相对导入
+if __name__ == '__main__':
+    import sys
+    from pathlib import Path
+    core_dir = Path(__file__).parent
+    project_dir = core_dir.parent
+    if str(project_dir) not in sys.path:
+        sys.path.insert(0, str(project_dir))
+
 import time
 import signal
-import sys
+import sys as _sys
 import argparse
 import threading
 from datetime import datetime
@@ -55,7 +64,10 @@ class MemoryCronScheduler:
     
     def _sync_loop(self):
         """同步循环"""
-        from .session_memory_sync import SessionMemorySync
+        try:
+            from session_memory_sync import SessionMemorySync
+        except ImportError:
+            from anima_aios.core.session_memory_sync import SessionMemorySync
         
         sync = SessionMemorySync()
         
@@ -141,7 +153,10 @@ def main():
         print("  Anima v6.3.1 - Session Memory Sync (单次)")
         print("=" * 60)
         
-        from .session_memory_sync import SessionMemorySync
+        try:
+            from session_memory_sync import SessionMemorySync
+        except ImportError:
+            from anima_aios.core.session_memory_sync import SessionMemorySync
         sync = SessionMemorySync()
         results = sync.scan_and_sync_all()
         
