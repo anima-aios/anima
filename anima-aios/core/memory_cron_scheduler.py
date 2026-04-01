@@ -32,7 +32,7 @@ class MemoryCronScheduler:
     在独立进程中运行，定期触发 session 记忆同步。
     """
     
-    def __init__(self, interval_minutes: int = 5):
+    def __init__(self, interval_minutes: int = 60):
         """
         初始化调度器
         
@@ -119,8 +119,8 @@ def main():
     parser.add_argument(
         '--interval', '-i',
         type=int,
-        default=5,
-        help='同步间隔（分钟），默认 5'
+        default=60,
+        help='同步间隔（分钟），默认 60（1小时）'
     )
     parser.add_argument(
         '--daemon', '-d',

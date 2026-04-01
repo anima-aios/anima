@@ -38,7 +38,7 @@ class SessionMemorySync:
     
     def __init__(self, openclaw_base: Optional[str] = None,
                  facts_base: Optional[str] = None,
-                 sync_interval_minutes: int = 5):
+                 sync_interval_minutes: int = 60):
         """
         初始化
         
