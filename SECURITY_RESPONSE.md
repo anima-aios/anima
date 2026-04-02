@@ -3,13 +3,13 @@
 **扫描时间：** 2026-03-26 12:08  
 **扫描评级：** Suspicious (medium confidence)  
 **回应日期：** 2026-03-26  
-**版本：** v6.2.2
+**版本：** v6.4.0
 
 ---
 
 ## 📊 扫描结果概览
 
-ClawHub 自动安全扫描对 Anima AIOS v6.2.2 给出了「Suspicious (medium confidence)」评级，主要关注以下 5 个方面：
+ClawHub 自动安全扫描对 Anima AIOS v6.4.0 给出了「Suspicious (medium confidence)」评级，主要关注以下 5 个方面：
 
 1. ⚠️ 路径默认值不一致
 2. ⚠️ 环境变量命名混乱
