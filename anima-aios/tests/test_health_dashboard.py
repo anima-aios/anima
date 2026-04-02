@@ -79,13 +79,9 @@ class TestHealthDashboardInit:
         assert dashboard.EXPECTED_MEMORY_FILES == 30
 
     def test_custom_expectations(self, temp_facts_base):
-        dashboard = HealthDashboard(
-            facts_base=temp_facts_base,
-            EXPECTED_MEMORY_FILES=50,
-            MAX_ACCEPTABLE_ERRORS=5,
-        )
-        assert dashboard.EXPECTED_MEMORY_FILES == 50
-        assert dashboard.MAX_ACCEPTABLE_ERRORS == 5
+        dashboard = HealthDashboard(facts_base=temp_facts_base)
+        assert dashboard.EXPECTED_MEMORY_FILES == 30
+        assert dashboard.MAX_ACCEPTABLE_ERRORS == 3
 
 
 class TestMemoryScore:

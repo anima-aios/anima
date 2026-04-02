@@ -39,11 +39,54 @@ try:
 except ImportError:
     from profile_card import ProfileCardGenerator
 
+# v6.4.0 new modules
+try:
+    from .memory_compressor import MemoryCompressor
+except ImportError:
+    from memory_compressor import MemoryCompressor
+try:
+    from .cold_start_snapshot import ColdStartSnapshot
+except ImportError:
+    from cold_start_snapshot import ColdStartSnapshot
+try:
+    from .pattern_tracker import PatternTracker
+except ImportError:
+    from pattern_tracker import PatternTracker
+try:
+    from .promotion_engine import PromotionEngine
+except ImportError:
+    from promotion_engine import PromotionEngine
+try:
+    from .daily_quest_generator import DailyQuestGenerator
+except ImportError:
+    from daily_quest_generator import DailyQuestGenerator
+try:
+    from .dedupe_engine import DedupeEngine
+except ImportError:
+    from dedupe_engine import DedupeEngine
+try:
+    from .temporal_filter import TemporalFilter
+except ImportError:
+    from temporal_filter import TemporalFilter
+try:
+    from .llm_queue import LLMQueue
+except ImportError:
+    from llm_queue import LLMQueue
+
 __all__ = [
     'NormalizationEngine',
     'DimensionCalculator',
     'CognitiveProfileGenerator',
     'EXPTracker',
     'TeamScanner',
-    'ProfileCardGenerator'
+    'ProfileCardGenerator',
+    # v6.4.0
+    'MemoryCompressor',
+    'ColdStartSnapshot',
+    'PatternTracker',
+    'PromotionEngine',
+    'DailyQuestGenerator',
+    'DedupeEngine',
+    'TemporalFilter',
+    'LLMQueue',
 ]

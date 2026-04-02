@@ -16,7 +16,10 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from memory_compressor import Chunk
+try:
+    from .memory_compressor import Chunk
+except ImportError:
+    from memory_compressor import Chunk
 
 
 # ---------------------------------------------------------------------------

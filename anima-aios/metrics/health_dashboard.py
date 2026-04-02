@@ -24,16 +24,17 @@ class HealthScore:
     suggestions: list[str]
 
 
-@dataclass
 class HealthDashboard:
     """健康监控仪表盘"""
-    facts_base: Path
 
     # 预期值（用于计算完整性）
-    EXPECTED_MEMORY_FILES: int = 30
-    EXPECTED_DAILY_QUESTS: int = 3
-    MAX_ACCEPTABLE_ERRORS: int = 3
-    MIN_ACCEPTABLE_OPERATIONS: int = 10
+    EXPECTED_MEMORY_FILES = 30
+    EXPECTED_DAILY_QUESTS = 3
+    MAX_ACCEPTABLE_ERRORS = 3
+    MIN_ACCEPTABLE_OPERATIONS = 10
+
+    def __init__(self, facts_base: Path):
+        self.facts_base = facts_base
 
     def calculate_health_score(self, agent_name: str) -> HealthScore:
         """计算健康分数"""

@@ -161,7 +161,7 @@ class PromotionEngine:
                 message="无需 promote，内容保留在 .learnings/",
             )
 
-        content = self._build_promotion_block(entry, decision)
+        content = self._build_promotion_block(entry)
 
         if dry_run:
             return PromotionResult(
@@ -274,11 +274,11 @@ class PromotionEngine:
             target_file=target,
             reason=reason,
             confidence=confidence,
-            suggested_content=self._build_promotion_block(entry, target),
+            suggested_content=self._build_promotion_block(entry),
         )
 
-    def _build_promotion_block(self, entry, decision: PromotionDecision) -> str:
-        """构建要写入的 promotion 块"""
+    def _build_promotion_block(self, entry) -> str:
+        """构建要写入的 promotion 块（仅依赖 entry 字段）"""
         entry_id = entry.id if hasattr(entry, "id") else "unknown"
         summary = entry.summary if hasattr(entry, "summary") else str(entry)
         details = entry.details if hasattr(entry, "details") else ""
@@ -292,7 +292,7 @@ class PromotionEngine:
 ### 核心要点
 {summary}
 
-### 具体指导
+###具体指导
 {suggested_action}
 
 ### 案例
