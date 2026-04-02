@@ -2,6 +2,8 @@
 name: anima-aios
 description: "An AI Agent cognitive growth system built on the native OpenClaw architecture. It provides agents with persistent memory management, visual intimacy progression, a 5-dimensional cognitive profile, gamified daily quests, team leaderboards, and a 5-layer memory architecture with Knowledge Palace, Pyramid thinking, and Ebbinghaus decay function. 基于 OpenClaw 原生架构的 AI Agent 认知成长体系，为 Agent 提供五层记忆架构、知识宫殿、金字塔知识组织、记忆衰减函数、LLM 智能处理、永久化记忆管理、可视化亲密度成长、五维认知画像、游戏化每日任务和团队排行榜。"
 
+---
+
 # ClawHub Plugin Page Copy (For Reference)
 
 ## Title
@@ -94,7 +96,7 @@ GitHub: https://github.com/anima-aios/anima | Apache 2.0
 
 ---
 
-## ✨ v6.2.4 New Features (Current Version)
+## ✨ v6.4.0 New Features (Current Version)
 
 ### 🤝 self-improving-agent Compatibility
 
@@ -128,7 +130,7 @@ GitHub: https://github.com/anima-aios/anima | Apache 2.0
 
 ---
 
-## ✨ v6.2.3 New Features (Previous Version)
+## ✨ v6.2.4 New Features (Previous Version)
 
 ### 🔒 Security & Privacy Fixes
 - **Version Unification** - __init__.py updated from 6.1.2 to 6.2.1
@@ -387,7 +389,7 @@ GitHub: https://github.com/anima-aios/anima | Apache 2.0
 
 ---
 
-## ✨ v6.2.3 新增功能（当前版本）
+## ✨ v6.4.0 新增功能（当前版本）
 
 ### 🔒 文档透明度提升
 
@@ -428,7 +430,7 @@ GitHub: https://github.com/anima-aios/anima | Apache 2.0
 
 ---
 
-## ✨ v6.2.2 新增功能（上一版本）
+## ✨ v6.2.3 新增功能（上一版本）
 
 ### 🔧 per-Agent 配置覆盖
 
@@ -482,7 +484,7 @@ Z 的覆盖配置 (`agents/Z.json`):
 
 ---
 
-## ✨ v6.2.1 新增功能（上一版本）
+## ✨ v6.2.2 新增功能（上一版本）
 
 ### 🔒 安全与隐私修复
 - **版本号统一** - __init__.py 从 6.1.2 更新为 6.2.1
@@ -615,14 +617,14 @@ Agent 日常工作（OpenClaw write/edit/memory_write）
 
 ---
 
-## ⚙️ 配置 (v6.2.2)
+## ⚙️ 配置 (v6.4.0)
 
 ### 配置结构
 
 **全局配置** (`~/.anima/config/config.json`):
 ```json
 {
-  "version": "6.2.2",
+  "version": "6.4.0",
   "facts_base": "/home/画像",
   "llm": {
     "provider": "current_agent",
