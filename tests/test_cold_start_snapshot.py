@@ -50,7 +50,11 @@ class TestColdStartSnapshotBasic(unittest.TestCase):
     def test_initialization(self):
         """测试初始化"""
         self.assertIsInstance(self.snapshot.facts_base, Path)
-        self.assertEqual(str(self.snapshot.facts_base), self.temp_dir)
+        # macOS: /var → /private/var symlink，用 resolve() 统一
+        self.assertEqual(
+            str(self.snapshot.facts_base.resolve()),
+            str(Path(self.temp_dir).resolve()),
+        )
     
     def test_generate_snapshot_returns_snapshot(self):
         """测试生成快照返回Snapshot对象"""
