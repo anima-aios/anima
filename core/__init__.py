@@ -73,6 +73,12 @@ try:
 except ImportError:
     from llm_queue import LLMQueue
 
+# v6.5.0 memory engine
+try:
+    from .memory import AnimaMemoryEngine, AnimaDB, AnimaVectorStore
+except ImportError:
+    pass
+
 __all__ = [
     'NormalizationEngine',
     'DimensionCalculator',
@@ -89,4 +95,8 @@ __all__ = [
     'DedupeEngine',
     'TemporalFilter',
     'LLMQueue',
+    # v6.5.0
+    'AnimaMemoryEngine',
+    'AnimaDB',
+    'AnimaVectorStore',
 ]
