@@ -14,6 +14,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from pathlib import Path
 
 # ==================================================================
 # storage.py — AnimaDB
@@ -418,3 +419,79 @@ class TestAnimaMemoryEngineInterface(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ==================================================================
+# import_memories.py
+# ==================================================================
+
+from core.memory.import_memories import MemoryImporter
+
+
+class TestMemoryImporter(unittest.TestCase):
+    def setUp(self):
+        self.workspace = tempfile.mkdtemp()
+        self.db_path = tempfile.mktemp(suffix=".db")
+
+        # 创建测试文件（每个 section body >= 10 字符，否则会被跳过）
+        Path(self.workspace, "MEMORY.md").write_text(
+            "# Memory\n\n## 技术决策\n写完代码必须检查空格、缩进、语法问题，批量替换后必须做 smoke test\n\n## 安全约定\n风险前置评估、伤害规避原则、记忆备份机制、双向百分百信任\n"
+        )
+        Path(self.workspace, "SOUL.md").write_text(
+            "# Soul\n\n## 核心特质\n代码洁癖 - 我相信代码应该是整洁、优雅、可读的，容不得半点混乱\n\n## 工作原则\n整洁第一 - 代码要干净，workspace 要整洁，文档要清晰\n"
+        )
+        memory_dir = Path(self.workspace, "memory")
+        memory_dir.mkdir()
+        Path(memory_dir, "2026-03-25.md").write_text("今日完成了推广计划的结构化组织和分发")
+        Path(memory_dir, "2026-03-26.md").write_text("Anima AIOS v6.2.3 版本发布成功")
+
+    def tearDown(self):
+        shutil.rmtree(self.workspace, ignore_errors=True)
+        try:
+            os.remove(self.db_path)
+        except FileNotFoundError:
+            pass
+
+    def test_dry_run(self):
+        """dry run 不写入数据库"""
+        importer = MemoryImporter("test_agent", self.workspace, self.db_path)
+        stats = importer.import_all(dry_run=True)
+        self.assertGreater(stats["total"], 0)
+        # 数据库不应有数据
+        db = AnimaDB(self.db_path)
+        self.assertEqual(db.count_facts(), 0)
+
+    def test_import_all(self):
+        """完整导入"""
+        importer = MemoryImporter("test_agent", self.workspace, self.db_path)
+        stats = importer.import_all()
+        self.assertEqual(stats["memory_md"], 2)  # 2 个 ## section
+        self.assertEqual(stats["soul_md"], 2)     # 2 个 ## section
+        self.assertEqual(stats["daily_logs"], 2)  # 2 个日志文件
+        self.assertEqual(stats["total"], 6)
+
+        db = AnimaDB(self.db_path)
+        self.assertEqual(db.count_facts(agent_id="test_agent"), 6)
+
+    def test_import_fact_types(self):
+        """不同来源对应不同 fact_type"""
+        importer = MemoryImporter("test_agent", self.workspace, self.db_path)
+        importer.import_all()
+
+        db = AnimaDB(self.db_path)
+        world_facts = db.get_facts(agent_id="test_agent", fact_type="world")
+        belief_facts = db.get_facts(agent_id="test_agent", fact_type="belief")
+        exp_facts = db.get_facts(agent_id="test_agent", fact_type="experience")
+
+        self.assertEqual(len(world_facts), 2)   # MEMORY.md
+        self.assertEqual(len(belief_facts), 2)   # SOUL.md
+        self.assertEqual(len(exp_facts), 2)      # daily logs
+
+    def test_import_twice_no_crash(self):
+        """重复导入不崩"""
+        importer = MemoryImporter("test_agent", self.workspace, self.db_path)
+        stats1 = importer.import_all()
+        stats2 = importer.import_all()  # 第二次导入
+        # 每次导入生成新 UUID，所以总数 = 2x
+        db = AnimaDB(self.db_path)
+        self.assertEqual(db.count_facts(agent_id="test_agent"), stats1["total"] + stats2["total"])

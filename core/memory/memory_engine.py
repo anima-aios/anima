@@ -65,26 +65,85 @@ logger = logging.getLogger(__name__)
 # ============================================================
 
 class LLMInterface:
-    """LLM 接口抽象层"""
+    """LLM 接口抽象层
+    
+    优先级：
+    1. OpenClaw agent 命令（openclaw agent "..."）— 跟随用户配置的模型
+    2. Ollama API（http://localhost:11434）— 本地模型
+    3. 降级：返回空字符串，跳过 LLM 提取
+    """
 
     def __init__(self, model: str = "gemma4:26b"):
         self.model = model
+        self._backend = self._detect_backend()
+        logger.info(f"LLMInterface backend: {self._backend}")
+
+    def _detect_backend(self) -> str:
+        """检测可用的 LLM 后端"""
+        # 1. 检查 OpenClaw
+        import shutil
+        if shutil.which("openclaw"):
+            try:
+                import subprocess
+                result = subprocess.run(
+                    ["openclaw", "agent", "echo test"],
+                    capture_output=True, text=True, timeout=10,
+                )
+                if result.returncode == 0:
+                    return "openclaw"
+            except Exception:
+                pass
+
+        # 2. 检查 Ollama
+        try:
+            import urllib.request
+            req = urllib.request.Request("http://localhost:11434/api/tags")
+            with urllib.request.urlopen(req, timeout=5):
+                return "ollama"
+        except Exception:
+            pass
+
+        logger.warning("No LLM backend available. Retain/Reflect will be disabled.")
+        return "none"
 
     def generate(self, system: str, user: str) -> str:
         """
         调用 LLM 生成文本。
 
-        目前通过 Ollama API 实现，后续可替换为其他 Provider。
-        返回 LLM 的原始输出。
+        根据检测到的后端自动选择：
+        - openclaw: 通过 openclaw agent 命令调用
+        - ollama: 通过 Ollama HTTP API 调用
+        - none: 返回空字符串
         """
-        import urllib.request, urllib.parse
+        if self._backend == "openclaw":
+            return self._generate_openclaw(system, user)
+        elif self._backend == "ollama":
+            return self._generate_ollama(system, user)
+        else:
+            logger.warning("No LLM backend. Skipping generation.")
+            return ""
 
+    def _generate_openclaw(self, system: str, user: str) -> str:
+        """通过 OpenClaw agent 命令调用 LLM"""
+        import subprocess
+        prompt = f"[System]\n{system}\n\n[User]\n{user}"
+        result = subprocess.run(
+            ["openclaw", "agent", prompt],
+            capture_output=True, text=True, timeout=180,
+        )
+        if result.returncode != 0:
+            raise RuntimeError(f"openclaw agent failed: {result.stderr[:200]}")
+        return result.stdout.strip()
+
+    def _generate_ollama(self, system: str, user: str) -> str:
+        """通过 Ollama API 调用 LLM"""
+        import urllib.request
         payload = {
             "model": self.model,
             "system": system,
             "prompt": user,
             "stream": False,
-            "options": {"temperature": 0.1},  # 低温度，更稳定
+            "options": {"temperature": 0.1},
         }
         data = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(
@@ -92,7 +151,6 @@ class LLMInterface:
             data=data,
             headers={"Content-Type": "application/json"},
         )
-        # Gemma 4 26B 生成慢，设 180s 超时
         with urllib.request.urlopen(req, timeout=180) as resp:
             result = json.loads(resp.read().decode("utf-8"))
         return result["response"].strip()
