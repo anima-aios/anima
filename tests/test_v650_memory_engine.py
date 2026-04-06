@@ -495,3 +495,121 @@ class TestMemoryImporter(unittest.TestCase):
         # 每次导入生成新 UUID，所以总数 = 2x
         db = AnimaDB(self.db_path)
         self.assertEqual(db.count_facts(agent_id="test_agent"), stats1["total"] + stats2["total"])
+
+
+# ==================================================================
+# retain_hook.py
+# ==================================================================
+
+import asyncio
+from core.memory.retain_hook import RetainHook, should_retain, ContentDeduper, BackgroundWriter
+
+
+class TestShouldRetain(unittest.TestCase):
+    def test_skip_short_text(self):
+        self.assertFalse(should_retain("OK"))
+        self.assertFalse(should_retain("好的"))
+        self.assertFalse(should_retain(""))
+
+    def test_skip_command(self):
+        self.assertFalse(should_retain("/status"))
+        self.assertFalse(should_retain("/help"))
+
+    def test_retain_decision(self):
+        self.assertTrue(should_retain("今天决定把 Anima v6.5 的记忆引擎发布上线"))
+
+    def test_retain_entity(self):
+        self.assertTrue(should_retain("枢衡审查了 v6.5 的代码并给出了详细的建议"))
+
+    def test_retain_long_text(self):
+        self.assertTrue(should_retain("a" * 201))
+
+    def test_skip_no_signal(self):
+        self.assertFalse(should_retain("今天天气不错呢哈哈"))
+
+
+class TestContentDeduper(unittest.TestCase):
+    def test_first_seen_not_duplicate(self):
+        d = ContentDeduper()
+        self.assertFalse(d.is_duplicate("hello world"))
+
+    def test_second_seen_is_duplicate(self):
+        d = ContentDeduper()
+        d.is_duplicate("hello world")
+        self.assertTrue(d.is_duplicate("hello world"))
+
+    def test_different_text_not_duplicate(self):
+        d = ContentDeduper()
+        d.is_duplicate("hello")
+        self.assertFalse(d.is_duplicate("world"))
+
+
+class TestRetainHook(unittest.TestCase):
+    def setUp(self):
+        self.db_path = tempfile.mktemp(suffix=".db")
+        self.hook = RetainHook(
+            "test_agent", db_path=self.db_path,
+            batch_size=2, flush_interval=999,
+        )
+
+    def tearDown(self):
+        self.hook.shutdown()
+        try:
+            os.remove(self.db_path)
+        except FileNotFoundError:
+            pass
+
+    def test_hook_callback_under_1ms(self):
+        """回调延迟 < 1ms"""
+        import time
+        ctx = {
+            "user_message": "继续开发",
+            "assistant_message": "今天完成了 Anima v6.5 的 retain hook 开发",
+        }
+        start = time.perf_counter()
+        asyncio.run(self.hook.on_post_execute(ctx))
+        elapsed_ms = (time.perf_counter() - start) * 1000
+        self.assertLess(elapsed_ms, 1.0, f"Hook took {elapsed_ms:.2f}ms, should be < 1ms")
+
+    def test_skip_trivial_message(self):
+        """短消息不记录"""
+        ctx = {"user_message": "OK", "assistant_message": "好的"}
+        asyncio.run(self.hook.on_post_execute(ctx))
+        self.assertEqual(self.hook.stats["enqueued"], 0)
+
+    def test_retain_valuable_message(self):
+        """有价值的消息入队"""
+        ctx = {
+            "user_message": "v6.5 发布进度怎样",
+            "assistant_message": "今天完成了 Anima v6.5.0 的统一记忆引擎开发和发布流程",
+        }
+        asyncio.run(self.hook.on_post_execute(ctx))
+        self.assertEqual(self.hook.stats["enqueued"], 1)
+
+    def test_dedup_same_message(self):
+        """相同消息不重复记录"""
+        ctx = {
+            "user_message": "查看 Anima 状态",
+            "assistant_message": "Anima v6.5 当前已完成记忆引擎开发",
+        }
+        asyncio.run(self.hook.on_post_execute(ctx))
+        asyncio.run(self.hook.on_post_execute(ctx))
+        self.assertEqual(self.hook.stats["enqueued"], 1)
+
+    def test_batch_flush(self):
+        """攒够 batch_size 自动 flush"""
+        import time
+        for i in range(3):
+            ctx = {
+                "user_message": f"第{i}个问题关于 Anima 架构设计",
+                "assistant_message": f"Anima 的第{i}层架构是这样设计的...",
+            }
+            asyncio.run(self.hook.on_post_execute(ctx))
+        time.sleep(0.5)  # 等后台线程处理
+        self.assertGreater(self.hook.stats["flushed"], 0)
+
+    def test_exception_no_crash(self):
+        """异常不影响对话"""
+        ctx = {"bad_key": 123}  # 缺少必需字段
+        asyncio.run(self.hook.on_post_execute(ctx))
+        # 不应抛异常
