@@ -2,6 +2,51 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v6.5.0] - 2026-04-07
+
+### Added
+- ✅ 统一记忆引擎 core/memory/（Hindsight 架构吸收）
+- ✅ AnimaMemoryEngine — retain/recall/reflect 三大接口
+- ✅ AnimaDB — SQLite 统一存储（facts/observations/entities/links/profiles）
+- ✅ AnimaVectorStore — Qdrant 本地文件模式向量检索（可选依赖，优雅降级）
+- ✅ RRF 多路融合检索（语义 + 关键词 + 图遍历 + 时间线）
+- ✅ EntityResolverLite — 轻量实体消解（精确/别名/模糊匹配）
+- ✅ LinkExpansionLite — 图遍历（实体/语义/因果关系）
+- ✅ 事实提取 Prompt + Observation 合并 Prompt（英文，立文要求）
+- ✅ 单元测试 31/31 通过
+
+### Fixed
+- ✅ vector_store.py 硬依赖 qdrant_client → 可选导入 + 降级模式
+
+### Technical
+- LLM: gemma4:26b (Ollama, 180s timeout)
+- Embedding: nomic-embed-text 768d (Ollama)
+- Storage: SQLite WAL 模式（零配置）
+- Vectors: Qdrant 本地文件模式（零服务，pip install 即用）
+- 零外部硬依赖（qdrant_client 和 watchdog 均为可选）
+
+---
+
+## [v6.4.0] - 2026-04-05
+
+### Added
+- ✅ MemoryCompressor — 5 步上下文压缩流水线
+- ✅ ColdStartSnapshot — 冷启动快照生成（<1200 tokens）
+- ✅ PatternTracker — 重复模式检测
+- ✅ PromotionEngine — 学习晋升决策树
+- ✅ DailyQuestGenerator — 智能每日任务生成
+- ✅ DedupeEngine — Jaccard 去重
+- ✅ TemporalFilter — 时效性内容老化过滤
+- ✅ LLMQueue — 批量 LLM 请求队列
+- ✅ HealthDashboard — 实时健康监控（0-100 分）
+- ✅ 235 tests, 100% passed (0.74s)
+
+### Quality
+- CR 评分: 9.5/10（枢衡审查）
+- 零外部依赖
+
+---
+
 ## [v6.0.0] - 2026-03-24
 
 ### Added

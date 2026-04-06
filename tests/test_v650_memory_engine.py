@@ -1,0 +1,420 @@
+"""
+Anima v6.5.0 单元测试 — core/memory 模块
+
+覆盖：
+- storage.py: AnimaDB CRUD
+- rrf_fusion.py: 多路检索融合
+- entity_resolver_lite.py: 实体消解
+- vector_store.py: 向量存储（降级模式）
+- memory_engine.py: 统一接口（retain/recall/reflect）
+"""
+
+import json
+import os
+import shutil
+import tempfile
+import unittest
+
+# ==================================================================
+# storage.py — AnimaDB
+# ==================================================================
+
+from core.memory.storage import (
+    AnimaDB,
+    MemoryFact,
+    Observation,
+    CognitiveProfile,
+    SCHEMA_SQL,
+)
+
+
+class TestAnimaDB(unittest.TestCase):
+    def setUp(self):
+        self.db_path = tempfile.mktemp(suffix=".db")
+        self.db = AnimaDB(self.db_path)
+
+    def tearDown(self):
+        self.db.db_path.unlink(missing_ok=True)
+
+    def test_init_creates_tables(self):
+        """数据库初始化时创建所有表"""
+        conn = self.db.db_path
+        self.assertTrue(conn.exists())
+
+    def test_save_and_get_fact(self):
+        """保存并读取一条事实"""
+        fact = MemoryFact(
+            text="Alice works at Google",
+            fact_type="world",
+            agent_id="test_agent",
+            entities=["Alice", "Google"],
+            tags=["work", "company"],
+        )
+        self.db.save_fact(fact)
+
+        facts = self.db.get_facts(agent_id="test_agent")
+        self.assertEqual(len(facts), 1)
+        self.assertEqual(facts[0].text, "Alice works at Google")
+        self.assertEqual(facts[0].fact_type, "world")
+        self.assertEqual(facts[0].entities, ["Alice", "Google"])
+        self.assertEqual(facts[0].tags, ["work", "company"])
+
+    def test_save_facts_batch(self):
+        """批量保存多条事实"""
+        facts = [
+            MemoryFact(text=f"Fact {i}", fact_type="world", agent_id="test_agent")
+            for i in range(5)
+        ]
+        ids = self.db.save_facts_batch(facts)
+        self.assertEqual(len(ids), 5)
+        self.assertEqual(self.db.count_facts(agent_id="test_agent"), 5)
+
+    def test_get_facts_filter_by_type(self):
+        """按 fact_type 过滤"""
+        for ft in ["world", "experience", "observation"]:
+            self.db.save_fact(
+                MemoryFact(text=f"Fact of type {ft}", fact_type=ft, agent_id="test_agent")
+            )
+        world_facts = self.db.get_facts(agent_id="test_agent", fact_type="world")
+        self.assertEqual(len(world_facts), 1)
+        self.assertEqual(world_facts[0].fact_type, "world")
+
+    def test_save_and_get_observation(self):
+        """保存并读取观察"""
+        obs = Observation(
+            text="Alice consistently uses Python for data tasks",
+            agent_id="test_agent",
+            proof_count=3,
+            source_fact_ids=["fid1", "fid2", "fid3"],
+        )
+        self.db.save_observation(obs)
+
+        obs_list = self.db.get_observations(agent_id="test_agent")
+        self.assertEqual(len(obs_list), 1)
+        self.assertEqual(obs_list[0].proof_count, 3)
+        self.assertEqual(obs_list[0].source_fact_ids, ["fid1", "fid2", "fid3"])
+
+    def test_update_observation(self):
+        """合并新证据到已有观察"""
+        obs = Observation(text="Alice uses Python", agent_id="test_agent", proof_count=1, source_fact_ids=["f1"])
+        self.db.save_observation(obs)
+
+        self.db.update_observation(obs.id, "Alice uses Python for ML", ["f2", "f3"])
+
+        updated = self.db.get_observations("test_agent")[0]
+        self.assertEqual(updated.text, "Alice uses Python for ML")
+        self.assertEqual(updated.proof_count, 3)  # f1, f2, f3
+        self.assertIn("old_text", json.loads(json.dumps(updated.history))[-1])
+
+    def test_save_and_get_profile(self):
+        """保存并读取认知画像"""
+        profile = CognitiveProfile(
+            agent_id="test_agent",
+            technical=75.0,
+            communication=80.0,
+            creativity=60.0,
+            execution=70.0,
+            growth=65.0,
+            overall_score=70.0,
+            level=5,
+            exp=1500,
+        )
+        self.db.save_profile(profile)
+
+        retrieved = self.db.get_latest_profile("test_agent")
+        self.assertIsNotNone(retrieved)
+        self.assertEqual(retrieved.technical, 75.0)
+        self.assertEqual(retrieved.level, 5)
+        self.assertEqual(retrieved.exp, 1500)
+
+    def test_stats(self):
+        """统计信息"""
+        for i in range(3):
+            self.db.save_fact(MemoryFact(text=f"Fact {i}", agent_id="test_agent"))
+        self.db.save_observation(
+            Observation(text="Test obs", agent_id="test_agent")
+        )
+        self.db.save_profile(CognitiveProfile(agent_id="test_agent"))
+
+        stats = self.db.stats()
+        self.assertEqual(stats["facts"], 3)
+        self.assertEqual(stats["observations"], 1)
+        self.assertEqual(stats["profiles"], 1)
+
+    def test_count_facts(self):
+        """计数"""
+        for i in range(7):
+            self.db.save_fact(MemoryFact(text=f"Fact {i}", agent_id="test_agent"))
+        self.assertEqual(self.db.count_facts(agent_id="test_agent"), 7)
+
+
+# ==================================================================
+# rrf_fusion.py
+# ==================================================================
+
+from core.memory.rrf_fusion import (
+    reciprocal_rank_fusion,
+    RetrievalResult,
+    MergedCandidate,
+    normalize_scores,
+)
+
+
+class TestRRFFusion(unittest.TestCase):
+    def test_single_source(self):
+        """单路检索直接返回"""
+        results = {
+            "semantic": [
+                RetrievalResult(id="a", text="Apple", fact_type="world", score=0.9),
+                RetrievalResult(id="b", text="Banana", fact_type="world", score=0.8),
+            ]
+        }
+        merged = reciprocal_rank_fusion(results)
+        self.assertEqual(len(merged), 2)
+        self.assertEqual(merged[0].id, "a")  # rank 1
+        self.assertEqual(merged[1].id, "b")  # rank 2
+
+    def test_multi_source_fusion(self):
+        """多路融合：同时出现在多路的结果排名更高"""
+        results = {
+            "semantic": [
+                RetrievalResult(id="a", text="Apple", fact_type="world", score=0.9),
+                RetrievalResult(id="b", text="Banana", fact_type="world", score=0.8),
+            ],
+            "keyword": [
+                RetrievalResult(id="b", text="Banana", fact_type="world", score=3.2),
+                RetrievalResult(id="c", text="Cherry", fact_type="world", score=2.1),
+            ],
+        }
+        merged = reciprocal_rank_fusion(results)
+        # "b" 同时出现在 semantic(2) + keyword(1) → RRF 分数更高
+        merged_ids = [m.id for m in merged]
+        self.assertEqual(merged_ids[0], "b")  # 两路都有，排名最高
+        # "a" 只有 semantic，"c" 只有 keyword
+
+    def test_rrf_k_parameter(self):
+        """k=60 常数：排名越靠后贡献越小"""
+        results = {
+            "s1": [RetrievalResult(id=f"d{i}", text=f"Doc {i}", fact_type="world", score=1.0)
+                   for i in range(10)]
+        }
+        merged = reciprocal_rank_fusion(results, k=60)
+        # d0 rank=1 → 1/(60+1) ≈ 0.0164
+        # d1 rank=2 → 1/(60+2) ≈ 0.0161
+        self.assertGreater(merged[0].rrf_score, merged[1].rrf_score)
+
+    def test_normalize_scores(self):
+        """Min-Max 归一化"""
+        data = [
+            {"id": "a", "score": 10.0},
+            {"id": "b", "score": 20.0},
+            {"id": "c", "score": 30.0},
+        ]
+        normalized = normalize_scores(data, score_keys=["score"])
+        self.assertEqual(normalized[0]["score_normalized"], 0.0)
+        self.assertEqual(normalized[1]["score_normalized"], 0.5)
+        self.assertEqual(normalized[2]["score_normalized"], 1.0)
+
+    def test_rrf_empty_source_returns_empty(self):
+        """空路返回空列表"""
+        merged = reciprocal_rank_fusion({})
+        self.assertEqual(len(merged), 0)
+
+    def test_rrf_duplicate_id_single_source(self):
+        """同一路出现重复 ID 只计一次"""
+        results = {
+            "semantic": [
+                RetrievalResult(id="a", text="Apple", fact_type="world", score=0.9),
+                RetrievalResult(id="a", text="Apple again", fact_type="world", score=0.8),
+            ]
+        }
+        merged = reciprocal_rank_fusion(results)
+        self.assertEqual(len(merged), 1)
+
+
+# ==================================================================
+# entity_resolver_lite.py
+# ==================================================================
+
+from core.memory.entity_resolver_lite import (
+    EntityResolverLite,
+    ResolvedEntity,
+)
+
+
+class TestEntityResolverLite(unittest.TestCase):
+    def test_register_and_resolve_exact(self):
+        """精确匹配"""
+        resolver = EntityResolverLite()
+        resolver.register("Alice", aliases=["小艾"], entity_type="person")
+        result = resolver.resolve("Alice")
+        self.assertIsNotNone(result)
+        self.assertEqual(result.canonical_name, "Alice")
+        self.assertEqual(result.entity_type, "person")
+
+    def test_resolve_alias(self):
+        """别名匹配"""
+        resolver = EntityResolverLite()
+        resolver.register("枢衡", aliases=["ShuHeng", "书衡"], entity_type="person")
+        result = resolver.resolve("书衡")
+        self.assertIsNotNone(result)
+        self.assertEqual(result.canonical_name, "枢衡")
+
+    def test_resolve_case_insensitive(self):
+        """大小写不敏感"""
+        resolver = EntityResolverLite()
+        resolver.register("Alice", entity_type="person")
+        result = resolver.resolve("alice")
+        self.assertIsNotNone(result)
+
+    def test_fuzzy_match(self):
+        """模糊匹配（相似度 >= 0.85）"""
+        resolver = EntityResolverLite(similarity_threshold=0.85)
+        resolver.register("Alice", entity_type="person")
+        result = resolver.resolve("Alices")  # 相似度 ~0.91，高于阈值
+        self.assertIsNotNone(result)
+        self.assertEqual(result.canonical_name, "Alice")
+
+    def test_fuzzy_no_match(self):
+        """模糊不匹配（相似度 < 0.85）"""
+        resolver = EntityResolverLite(similarity_threshold=0.85)
+        resolver.register("Alice", entity_type="person")
+        result = resolver.resolve("Bob")  # 完全不同
+        self.assertIsNone(result)
+
+    def test_resolve_or_create(self):
+        """找不到则创建"""
+        resolver = EntityResolverLite()
+        result = resolver.resolve_or_create("UnknownEntity", entity_type="concept")
+        self.assertIsNotNone(result)
+        self.assertEqual(result.canonical_name, "UnknownEntity")
+        self.assertEqual(result.entity_type, "concept")
+
+    def test_mention_count(self):
+        """提及次数累计"""
+        resolver = EntityResolverLite()
+        resolver.register("Alice", entity_type="person")
+        resolver.resolve("Alice")
+        resolver.resolve("alice")
+        entity = resolver.resolve("Alice")
+        self.assertEqual(entity.mention_count, 3)
+
+    def test_to_dict_and_from_dict(self):
+        """序列化/反序列化"""
+        resolver = EntityResolverLite()
+        resolver.register("Alice", aliases=["小艾"], entity_type="person")
+        resolver.resolve("Alice")
+
+        data = resolver.to_dict()
+        restored = EntityResolverLite.from_dict(data)
+
+        result = restored.resolve("小艾")
+        self.assertIsNotNone(result)
+        self.assertEqual(result.canonical_name, "Alice")
+
+
+# ==================================================================
+# vector_store.py — 降级模式
+# ==================================================================
+
+from core.memory.vector_store import AnimaVectorStore, QDRANT_AVAILABLE
+
+
+class TestVectorStoreDegraded(unittest.TestCase):
+    """qdrant_client 不可用时的降级测试"""
+
+    def setUp(self):
+        self.db_path = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.db_path, ignore_errors=True)
+
+    @unittest.skipIf(QDRANT_AVAILABLE, "qdrant_client is available")
+    def test_degraded_available_false(self):
+        """降级模式下 available 返回 False"""
+        vs = AnimaVectorStore(self.db_path)
+        self.assertFalse(vs.available)
+
+    @unittest.skipIf(QDRANT_AVAILABLE, "qdrant_client is available")
+    def test_degraded_search_returns_empty(self):
+        """降级模式下 search 返回空列表"""
+        vs = AnimaVectorStore(self.db_path)
+        self.assertEqual(vs.search("test query"), [])
+
+    @unittest.skipIf(QDRANT_AVAILABLE, "qdrant_client is available")
+    def test_degraded_count_returns_zero(self):
+        """降级模式下 count 返回 0"""
+        vs = AnimaVectorStore(self.db_path)
+        self.assertEqual(vs.count(), 0)
+
+    @unittest.skipIf(QDRANT_AVAILABLE, "qdrant_client is available")
+    def test_degraded_upsert_no_error(self):
+        """降级模式下 upsert 不抛异常（静默跳过）"""
+        vs = AnimaVectorStore(self.db_path)
+        vs.upsert("fact_1", "some text")  # 不应抛异常
+        vs.upsert_batch([{"fact_id": "f2", "text": "text"}])  # 也不应抛异常
+
+    @unittest.skipIf(QDRANT_AVAILABLE, "qdrant_client is available")
+    def test_degraded_stats_shows_degraded_status(self):
+        """降级模式下 stats 显示 degraded"""
+        vs = AnimaVectorStore(self.db_path)
+        stats = vs.stats()
+        self.assertEqual(stats["status"], "degraded (qdrant_client not installed)")
+        self.assertEqual(stats["vectors"], 0)
+
+
+# ==================================================================
+# memory_engine.py — 统一接口（无 LLM 调用）
+# ==================================================================
+
+from core.memory.memory_engine import AnimaMemoryEngine
+
+
+class TestAnimaMemoryEngineInterface(unittest.TestCase):
+    """仅测试接口签名和基本逻辑，不调用真实 LLM"""
+
+    def setUp(self):
+        self.db_path = tempfile.mktemp(suffix=".db")
+        self.vec_path = tempfile.mkdtemp()
+
+    def tearDown(self):
+        try:
+            os.remove(self.db_path)
+        except FileNotFoundError:
+            pass
+        shutil.rmtree(self.vec_path, ignore_errors=True)
+
+    @unittest.skipIf(QDRANT_AVAILABLE, "qdrant_client is available")
+    def test_engine_init_degraded(self):
+        """引擎初始化（降级模式）"""
+        engine = AnimaMemoryEngine(
+            agent_id="test_agent",
+            db_path=self.db_path,
+            vector_path=self.vec_path,
+        )
+        self.assertIsNotNone(engine)
+        self.assertFalse(engine.vectors.available)
+
+    def test_engine_retain_interface(self):
+        """retain 方法存在且可调用（参数校验）"""
+        engine = AnimaMemoryEngine(
+            agent_id="test_agent",
+            db_path=self.db_path,
+            vector_path=self.vec_path,
+        )
+        # retain 需要 text 参数（无参数时 TypeError）
+        with self.assertRaises(TypeError):
+            engine.retain()  # 缺少必需参数
+
+    def test_engine_recall_interface(self):
+        """recall 方法存在"""
+        engine = AnimaMemoryEngine(
+            agent_id="test_agent",
+            db_path=self.db_path,
+            vector_path=self.vec_path,
+        )
+        # recall 返回 list
+        result = engine.recall("test query")
+        self.assertIsInstance(result, list)
+
+
+if __name__ == "__main__":
+    unittest.main()

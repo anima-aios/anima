@@ -1,10 +1,11 @@
 """
-Anima v6.5 向量层 — Qdrant 本地文件模式
+Anima v6.5 向量层 — Qdrant 本地文件模式（可选依赖）
 
 架构决策（立文确认 2026-04-06）：
 - Qdrant 本地文件模式，零服务，pip install 即用
 - 向量维度由 Ollama 模型决定（Gemma 4 26B）
 - 支持按 fact_type / agent_id / time 过滤
+- 未安装 qdrant_client 时优雅降级：所有操作返回空结果
 
 用法：
     vs = AnimaVectorStore("~/.anima/vectors")
@@ -18,17 +19,26 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from qdrant_client import QdrantClient
-from qdrant_client.models import (
-    Distance,
-    FieldCondition,
-    Filter,
-    MatchValue,
-    PointStruct,
-    VectorParams,
-)
-
 logger = logging.getLogger(__name__)
+
+# Qdrant 可选导入
+try:
+    from qdrant_client import QdrantClient
+    from qdrant_client.models import (
+        Distance,
+        FieldCondition,
+        Filter,
+        MatchValue,
+        PointStruct,
+        VectorParams,
+    )
+    QDRANT_AVAILABLE = True
+except ImportError:
+    QDRANT_AVAILABLE = False
+    logger.info(
+        "qdrant_client not installed. Vector search disabled. "
+        "Install with: pip install qdrant-client"
+    )
 
 COLLECTION_NAME = "anima_memories"
 
@@ -38,22 +48,30 @@ class AnimaVectorStore:
     Anima 向量存储。
 
     基于 Qdrant 本地文件模式，零服务依赖。
+    未安装 qdrant_client 时自动降级：所有写入静默跳过，所有查询返回空列表。
     """
 
     def __init__(
         self,
         storage_path: str = "~/.anima/vectors",
-        vector_size: int = 3584,  # Gemma 4 26B 默认维度，启动时自动检测
+        vector_size: int = 3584,
         ollama_url: str = "http://localhost:11434",
         embed_model: str = "gemma4:26b",
     ):
         self.storage_path = Path(storage_path).expanduser()
-        self.storage_path.mkdir(parents=True, exist_ok=True)
         self.ollama_url = ollama_url
         self.embed_model = embed_model
+        self._vector_size = vector_size
+        self._available = QDRANT_AVAILABLE
+        self.client = None
+
+        if not self._available:
+            logger.warning("AnimaVectorStore running in degraded mode (no qdrant_client)")
+            return
+
+        self.storage_path.mkdir(parents=True, exist_ok=True)
 
         # 检测向量维度
-        self._vector_size = vector_size
         try:
             test_emb = self.embed("test")
             self._vector_size = len(test_emb)
@@ -64,6 +82,11 @@ class AnimaVectorStore:
         # 初始化 Qdrant
         self.client = QdrantClient(path=str(self.storage_path))
         self._ensure_collection()
+
+    @property
+    def available(self) -> bool:
+        """是否可用（qdrant 已安装且初始化成功）"""
+        return self._available and self.client is not None
 
     def _ensure_collection(self):
         """确保 collection 存在"""
@@ -119,6 +142,9 @@ class AnimaVectorStore:
             text: 记忆文本
             metadata: payload 元数据（fact_type, agent_id, created_at 等）
         """
+        if not self.available:
+            return
+
         embedding = self.embed(text)
         payload = metadata or {}
         payload["text"] = text
@@ -139,7 +165,7 @@ class AnimaVectorStore:
         Args:
             items: [{"fact_id": "...", "text": "...", "metadata": {...}}, ...]
         """
-        if not items:
+        if not self.available or not items:
             return
 
         texts = [item["text"] for item in items]
@@ -182,6 +208,9 @@ class AnimaVectorStore:
         Returns:
             [{"fact_id": "...", "text": "...", "score": 0.95, ...}, ...]
         """
+        if not self.available:
+            return []
+
         query_embedding = self.embed(query)
         return self.search_by_vector(query_embedding, limit, agent_id, fact_type)
 
@@ -193,6 +222,9 @@ class AnimaVectorStore:
         fact_type: str | None = None,
     ) -> list[dict]:
         """通过向量检索"""
+        if not self.available:
+            return []
+
         # 构建过滤条件
         conditions = []
         if agent_id:
@@ -226,11 +258,15 @@ class AnimaVectorStore:
 
     def count(self) -> int:
         """返回向量数量"""
+        if not self.available:
+            return 0
         info = self.client.get_collection(COLLECTION_NAME)
         return info.points_count
 
     def delete(self, fact_id: str):
         """删除单条向量"""
+        if not self.available:
+            return
         self.client.delete(
             COLLECTION_NAME,
             points_selector=[self._str_to_int_id(fact_id)],
@@ -238,12 +274,21 @@ class AnimaVectorStore:
 
     def stats(self) -> dict:
         """统计信息"""
+        if not self.available:
+            return {
+                "collection": COLLECTION_NAME,
+                "vectors": 0,
+                "dimension": self._vector_size,
+                "storage_path": str(self.storage_path),
+                "status": "degraded (qdrant_client not installed)",
+            }
         info = self.client.get_collection(COLLECTION_NAME)
         return {
             "collection": COLLECTION_NAME,
             "vectors": info.points_count,
             "dimension": self._vector_size,
             "storage_path": str(self.storage_path),
+            "status": "active",
         }
 
     @staticmethod
