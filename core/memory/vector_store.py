@@ -56,7 +56,7 @@ class AnimaVectorStore:
         storage_path: str = "~/.anima/vectors",
         vector_size: int = 3584,
         ollama_url: str = "http://localhost:11434",
-        embed_model: str = "gemma4:26b",
+        embed_model: str = "nomic-embed-text",
     ):
         self.storage_path = Path(storage_path).expanduser()
         self.ollama_url = ollama_url
@@ -293,5 +293,11 @@ class AnimaVectorStore:
 
     @staticmethod
     def _str_to_int_id(s: str) -> int:
-        """UUID 字符串转 int（Qdrant 需要 int 或 UUID 格式的 ID）"""
-        return abs(hash(s)) % (2**63)
+        """UUID 字符串转确定性 int（跨进程稳定，碰撞概率极低）"""
+        import uuid as _uuid
+        try:
+            return _uuid.UUID(s).int >> 64
+        except ValueError:
+            # 非 UUID 格式，用 md5 确保确定性
+            import hashlib
+            return int(hashlib.md5(s.encode()).hexdigest(), 16) >> 64

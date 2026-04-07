@@ -317,30 +317,30 @@ class AnimaMemoryEngine:
             response = self.llm.generate(system, user)
             # 解析 JSON 输出
             # 去除 markdown 代码块包裹
-            text = response.strip()
-            if text.startswith('```'):
+            raw_output = response.strip()
+            if raw_output.startswith('```'):
                 # 去掉 ```json ... ``` 包裹
-                lines = text.split('\n')
+                lines = raw_output.split('\n')
                 if lines[0].strip().startswith('```'):
                     lines = lines[1:]
                 if lines and lines[-1].strip().startswith('```'):
                     lines = lines[:-1]
-                text = '\n'.join(lines).strip()
+                raw_output = "\n".join(lines).strip()
 
             try:
-                facts_data = json.loads(text)
+                facts_data = json.loads(raw_output)
             except json.JSONDecodeError:
                 import re
                 # 尝试提取 JSON 数组或对象
-                match = re.search(r'(\[[\s\S]*\]|\{[\s\S]*\})', text)
+                match = re.search(r'(\[[\s\S]*\]|\{[\s\S]*\})', raw_output)
                 if match:
                     try:
                         facts_data = json.loads(match.group(1))
                     except json.JSONDecodeError:
-                        logger.warning(f"Failed to parse LLM output as JSON: {text[:200]}...")
+                        logger.warning(f"Failed to parse LLM output as JSON: {raw_output[:200]}...")
                         return []
                 else:
-                    logger.warning(f"No JSON found in LLM output: {text[:200]}...")
+                    logger.warning(f"No JSON found in LLM output: {raw_output[:200]}...")
                     return []
 
             if isinstance(facts_data, dict) and "facts" in facts_data:

@@ -74,7 +74,8 @@ def should_retain(text: str) -> bool:
 
 class ContentDeduper:
     def __init__(self, max_size: int = 10000):
-        self._seen: set[str] = set()
+        from collections import OrderedDict
+        self._seen: OrderedDict[str, None] = OrderedDict()
         self._max_size = max_size
         self._lock = threading.Lock()
 
@@ -82,10 +83,11 @@ class ContentDeduper:
         h = hashlib.md5(text.encode()).hexdigest()
         with self._lock:
             if h in self._seen:
+                self._seen.move_to_end(h)  # LRU: 最近使用移到末尾
                 return True
-            self._seen.add(h)
+            self._seen[h] = None
             if len(self._seen) > self._max_size:
-                self._seen = set(list(self._seen)[self._max_size // 2:])
+                self._seen.popitem(last=False)  # 淘汰最旧的
         return False
 
 
@@ -189,19 +191,29 @@ class BackgroundWriter(threading.Thread):
         self._drain_queue(all_remaining=all_remaining)
 
     def _drain_queue(self, all_remaining: bool = False):
-        """从队列文件读取新条目并写入数据库"""
+        """从队列文件读取新条目并写入数据库（原子 rename 防并发丢数据）"""
         if not self.queue_path.exists():
             return
 
+        # 原子 rename：先把队列文件改名，再读取处理
+        tmp_path = self.queue_path.with_suffix('.processing')
         try:
-            content = self.queue_path.read_text(encoding="utf-8")
+            self.queue_path.rename(tmp_path)
+        except (FileNotFoundError, OSError):
+            return  # 文件不存在或被其他进程抢走
+
+        try:
+            content = tmp_path.read_text(encoding="utf-8")
             lines = content.splitlines()
         except Exception as e:
             logger.warning(f"Failed to read queue file: {e}")
+            # 恢复文件
+            try:
+                tmp_path.rename(self.queue_path)
+            except OSError:
+                pass
             return
 
-        # 过滤已处理的行（只保留新的）
-        kept_lines = []
         new_items = []
         seen_count = 0
 
@@ -212,21 +224,23 @@ class BackgroundWriter(threading.Thread):
             if item is None:
                 continue
 
-            # 去重
             if self._deduper.is_duplicate(item.content):
                 seen_count += 1
-                kept_lines.append(line)
                 continue
 
             new_items.append(item)
-            kept_lines.append(line)
 
             if not all_remaining and len(new_items) >= self.batch_size:
                 break
 
-        # 写数据库
         if new_items:
             self._write_batch(new_items)
+
+        # 处理完删除临时文件
+        try:
+            tmp_path.unlink()
+        except OSError:
+            pass
 
         # 回写保留的行（去除已处理的）
         try:
