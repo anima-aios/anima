@@ -3,27 +3,35 @@ Anima v6.5 记忆 Retain Hook
 
 在对话结束后自动提取关键信息并写入 AnimaDB。
 
+两种触发方式：
+1. OpenClaw hook 写入 ~/.anima/queue/incoming.jsonl（主要方式）
+2. Python 代码直接调用 hook.enqueue()（备用方式）
+
 核心原则：**绝不影响正常对话**
 - 所有写入在后台线程完成
-- hook 回调 < 1ms 返回
-- 写入失败静默降级，不抛异常
-- 队列满了丢弃最旧的，不阻塞
+- OpenClaw hook 写文件 < 1ms
+- Python daemon 批量读队列，不阻塞 OpenClaw
 
 用法：
+    # Python daemon 启动（定期运行）
+    python3 -m core.memory.retain_daemon
+
+    # 或在代码中使用
+    from core.memory.retain_hook import RetainHook
     hook = RetainHook(agent_id="清禾")
-    # 注册到 HookManager
-    manager.register_hook(name="memory_retain", trigger=POST_EXECUTE, func=hook.on_post_execute)
-    # session 结束时
-    hook.shutdown()
+    hook.shutdown()  # session 结束时
 """
 
 import hashlib
+import json
 import logging
+import os
 import threading
 import time
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from .storage import AnimaDB, MemoryFact
@@ -32,7 +40,7 @@ logger = logging.getLogger(__name__)
 
 
 # ============================================================
-# 轻量过滤器 — 判断"值不值得记"（< 0.1ms）
+# 轻量过滤器（< 0.1ms）
 # ============================================================
 
 SKIP_PATTERNS = [
@@ -51,7 +59,6 @@ RETAIN_SIGNALS = [
 
 
 def should_retain(text: str) -> bool:
-    """命中 skip → False，命中 signal → True，都没命中 → False"""
     for p in SKIP_PATTERNS:
         if p(text):
             return False
@@ -83,187 +90,266 @@ class ContentDeduper:
 
 
 # ============================================================
-# 后台写入线程 — 真正的异步，不阻塞对话
+# 队列条目
 # ============================================================
 
 @dataclass
 class RetainItem:
-    text: str
-    source: str
+    content: str
+    source: str = ""
+    direction: str = "sent"
     timestamp: str = field(default_factory=lambda: datetime.now().isoformat())
+    metadata: dict = field(default_factory=dict)
 
+    @staticmethod
+    def from_json(line: str) -> "RetainItem | None":
+        try:
+            obj = json.loads(line.strip())
+            if not obj.get("content"):
+                return None
+            return RetainItem(
+                content=obj["content"],
+                source=obj.get("sessionKey", "") or obj.get("source", ""),
+                direction=obj.get("direction", "sent"),
+                timestamp=obj.get("timestamp", datetime.now().isoformat()),
+                metadata=obj,
+            )
+        except (json.JSONDecodeError, KeyError):
+            return None
+
+
+# ============================================================
+# 后台写入线程
+# ============================================================
 
 class BackgroundWriter(threading.Thread):
     """
-    后台写入线程。
+    监听 ~/.anima/queue/incoming.jsonl，批量写入数据库。
 
-    - daemon=True：主线程退出时自动结束
-    - 每 flush_interval 秒检查一次队列
-    - 队列满 max_queue_size 时丢弃最旧的（不阻塞生产者）
-    - 任何异常静默吞掉，绝不影响主线程
+    OpenClaw hook 写文件，Python daemon 读文件，两边完全解耦。
     """
 
     def __init__(
         self,
         db: AnimaDB,
         agent_id: str,
+        queue_path: str = "~/.anima/queue/incoming.jsonl",
         batch_size: int = 5,
-        flush_interval: float = 30.0,
-        max_queue_size: int = 100,
+        poll_interval: float = 10.0,
     ):
         super().__init__(daemon=True, name="anima-retain-writer")
         self.db = db
         self.agent_id = agent_id
+        self.queue_path = Path(queue_path).expanduser()
+        self.queue_path.parent.mkdir(parents=True, exist_ok=True)
         self.batch_size = batch_size
-        self.flush_interval = flush_interval
-        self.max_queue_size = max_queue_size
+        self.poll_interval = poll_interval
 
-        self._queue: deque[RetainItem] = deque(maxlen=max_queue_size)
         self._lock = threading.Lock()
-        self._event = threading.Event()  # 用于通知有新数据或需要停止
         self._stop = False
-        self._stats = {"enqueued": 0, "flushed": 0, "skipped": 0, "errors": 0, "dropped": 0}
-
-    def enqueue(self, item: RetainItem):
-        """入队（< 0.01ms，永不阻塞）"""
-        with self._lock:
-            if len(self._queue) >= self.max_queue_size:
-                self._stats["dropped"] += 1  # 队列满，丢弃最旧的（deque maxlen 自动处理）
-            self._queue.append(item)
-            self._stats["enqueued"] += 1
-
-        # 通知写入线程
-        self._event.set()
+        self._stats = {"read": 0, "flushed": 0, "skipped": 0, "errors": 0, "dropped": 0, "enqueued": 0}
+        self._deduper = ContentDeduper()
+        self._queue: deque[RetainItem] = deque(maxlen=100)
+        self._event = threading.Event()
 
     def run(self):
-        """后台线程主循环"""
-        logger.info("RetainHook background writer started")
+        logger.info(f"RetainHook writer started, watching {self.queue_path}")
         while not self._stop:
-            # 等待通知或超时
-            self._event.wait(timeout=self.flush_interval)
+            self._event.wait(timeout=self.poll_interval)
             self._event.clear()
+            self._drain_all()
 
-            # 取出一批
-            batch = self._drain_batch()
-            if batch:
-                self._write_batch(batch)
+        # 停止前最后 drain
+        self._drain_all(all_remaining=True)
+        logger.info("RetainHook writer stopped")
 
-        # 停止前最后 flush
-        remaining = self._drain_batch(all_items=True)
-        if remaining:
-            self._write_batch(remaining)
-        logger.info("RetainHook background writer stopped")
-
-    def _drain_batch(self, all_items: bool = False) -> list[RetainItem]:
-        """从队列取出一批（线程安全）"""
+    def enqueue(self, item: RetainItem):
+        """直接入队（供 RetainHook.on_post_execute 调用）"""
         with self._lock:
-            if all_items:
-                items = list(self._queue)
+            self._queue.append(item)
+            self._stats["enqueued"] += 1
+        self._event.set()
+
+    def _drain_all(self, all_remaining: bool = False):
+        """同时处理队列文件和直接入队的内容"""
+        # 1. 处理直接入队的（已在 enqueue 前去重，不再二次检查）
+        direct_items = []
+        with self._lock:
+            if all_remaining:
+                direct_items = list(self._queue)
                 self._queue.clear()
             else:
-                items = []
                 for _ in range(min(self.batch_size, len(self._queue))):
-                    items.append(self._queue.popleft())
-        return items
+                    direct_items.append(self._queue.popleft())
+
+        if direct_items:
+            self._write_batch(direct_items)
+
+        # 2. 处理队列文件
+        self._drain_queue(all_remaining=all_remaining)
+
+    def _drain_queue(self, all_remaining: bool = False):
+        """从队列文件读取新条目并写入数据库"""
+        if not self.queue_path.exists():
+            return
+
+        try:
+            content = self.queue_path.read_text(encoding="utf-8")
+            lines = content.splitlines()
+        except Exception as e:
+            logger.warning(f"Failed to read queue file: {e}")
+            return
+
+        # 过滤已处理的行（只保留新的）
+        kept_lines = []
+        new_items = []
+        seen_count = 0
+
+        for line in lines:
+            if not line.strip():
+                continue
+            item = RetainItem.from_json(line)
+            if item is None:
+                continue
+
+            # 去重
+            if self._deduper.is_duplicate(item.content):
+                seen_count += 1
+                kept_lines.append(line)
+                continue
+
+            new_items.append(item)
+            kept_lines.append(line)
+
+            if not all_remaining and len(new_items) >= self.batch_size:
+                break
+
+        # 写数据库
+        if new_items:
+            self._write_batch(new_items)
+
+        # 回写保留的行（去除已处理的）
+        try:
+            self.queue_path.write_text("\n".join(kept_lines) + "\n", encoding="utf-8")
+        except Exception as e:
+            logger.warning(f"Failed to rewrite queue file: {e}")
+
+        with self._lock:
+            self._stats["read"] += len(new_items) + seen_count
+            self._stats["skipped"] += seen_count
 
     def _write_batch(self, items: list[RetainItem]):
-        """写入数据库（在后台线程执行，异常静默处理）"""
+        facts = [
+            MemoryFact(
+                text=item.content,
+                fact_type="experience",
+                agent_id=self.agent_id,
+                source=f"hook:{item.source}" if item.source else "hook",
+                tags=["auto_retain"],
+            )
+            for item in items
+        ]
         try:
-            facts = [
-                MemoryFact(
-                    text=item.text,
-                    fact_type="experience",
-                    agent_id=self.agent_id,
-                    source=item.source,
-                    tags=["auto_retain"],
-                )
-                for item in items
-            ]
             self.db.save_facts_batch(facts)
-            self._stats["flushed"] += len(facts)
-            logger.debug(f"Flushed {len(facts)} memories")
-        except Exception as e:
-            self._stats["errors"] += 1
-            logger.warning(f"Retain write failed (will retry): {e}")
-            # 放回队列头部重试（最多一次）
             with self._lock:
-                for item in reversed(items):
-                    self._queue.appendleft(item)
+                self._stats["flushed"] += len(facts)
+            logger.debug(f"Flushed {len(facts)} items from queue")
+        except Exception as e:
+            with self._lock:
+                self._stats["errors"] += 1
+            logger.warning(f"Write failed: {e}")
 
     def shutdown(self, timeout: float = 5.0):
-        """优雅停止：flush 剩余数据"""
         self._stop = True
-        self._event.set()
         self.join(timeout=timeout)
 
     @property
     def stats(self) -> dict:
         with self._lock:
-            return {**self._stats, "pending": len(self._queue)}
+            return {**self._stats}
 
 
 # ============================================================
-# Retain Hook — 注册到 HookManager
+# RetainHook — 主入口（兼容旧接口）
 # ============================================================
 
 class RetainHook:
     """
-    记忆 Retain Hook。
+    记忆 Retain Hook 主类。
 
-    性能保证：
-    - on_post_execute < 1ms（只做过滤 + 入队）
-    - 写入在 daemon 后台线程
-    - 异常不冒泡
+    兼容旧接口（直接 enqueue），同时也由 BackgroundWriter 从队列文件读取。
     """
 
     def __init__(
         self,
         agent_id: str,
         db_path: str = "~/.anima/anima.db",
+        queue_path: str = "~/.anima/queue/incoming.jsonl",
+        poll_interval: float = 10.0,
         batch_size: int = 5,
-        flush_interval: float = 30.0,
     ):
         self.agent_id = agent_id
-        self.deduper = ContentDeduper()
-        db = AnimaDB(db_path)
+        self._db = AnimaDB(db_path)
         self._writer = BackgroundWriter(
-            db=db,
+            db=self._db,
             agent_id=agent_id,
+            queue_path=queue_path,
+            poll_interval=poll_interval,
             batch_size=batch_size,
-            flush_interval=flush_interval,
         )
         self._writer.start()
         logger.info(f"RetainHook ready for {agent_id}")
 
     async def on_post_execute(self, context: dict[str, Any]) -> None:
-        """
-        POST_EXECUTE 回调。< 1ms 返回。
-
-        context:
-        - user_message: 用户消息
-        - assistant_message: 助手回复
-        """
+        """兼容旧接口（目前由队列文件驱动）"""
         try:
             user_msg = context.get("user_message", "")
             assistant_msg = context.get("assistant_message", "")
             conversation = f"User: {user_msg}\nAssistant: {assistant_msg}"
-
             if not should_retain(conversation):
                 return
-            if self.deduper.is_duplicate(conversation):
+            # 去重也在 enqueue 前做，避免 stat 膨胀
+            if self._writer._deduper.is_duplicate(conversation):
                 return
-
-            self._writer.enqueue(RetainItem(
-                text=conversation,
-                source=f"conversation:{context.get('task_id', 'unknown')}",
-            ))
+            self._writer.enqueue(RetainItem(content=conversation, source="post_execute"))
         except Exception:
-            pass  # 绝不影响正常对话
+            pass
 
     def shutdown(self):
-        """session 结束时调用，flush 剩余数据"""
         self._writer.shutdown()
 
     @property
     def stats(self) -> dict:
         return self._writer.stats
+
+
+# ============================================================
+# 启动入口
+# ============================================================
+
+def main():
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Anima Retain Hook Daemon")
+    parser.add_argument("--agent", default="default", help="Agent ID")
+    parser.add_argument("--db", default="~/.anima/anima.db", help="AnimaDB path")
+    parser.add_argument("--queue", default="~/.anima/queue/incoming.jsonl", help="Queue file")
+    parser.add_argument("--poll", type=float, default=10.0, help="Poll interval (seconds)")
+    args = parser.parse_args()
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    db = AnimaDB(args.db)
+    writer = BackgroundWriter(
+        db=db,
+        agent_id=args.agent,
+        queue_path=args.queue,
+        poll_interval=args.poll,
+    )
+    writer.start()
+    logger.info(f"Daemon running. PID={threading.current_thread().ident}")
+    while True:
+        time.sleep(60)
+
+
+if __name__ == "__main__":
+    main()

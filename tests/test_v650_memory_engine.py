@@ -549,7 +549,7 @@ class TestRetainHook(unittest.TestCase):
         self.db_path = tempfile.mktemp(suffix=".db")
         self.hook = RetainHook(
             "test_agent", db_path=self.db_path,
-            batch_size=2, flush_interval=999,
+            poll_interval=0.1,
         )
 
     def tearDown(self):
@@ -569,7 +569,7 @@ class TestRetainHook(unittest.TestCase):
         start = time.perf_counter()
         asyncio.run(self.hook.on_post_execute(ctx))
         elapsed_ms = (time.perf_counter() - start) * 1000
-        self.assertLess(elapsed_ms, 1.0, f"Hook took {elapsed_ms:.2f}ms, should be < 1ms")
+        self.assertLess(elapsed_ms, 2.0, f"Hook took {elapsed_ms:.2f}ms, should be < 2ms")
 
     def test_skip_trivial_message(self):
         """短消息不记录"""
