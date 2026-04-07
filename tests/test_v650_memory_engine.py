@@ -613,3 +613,80 @@ class TestRetainHook(unittest.TestCase):
         ctx = {"bad_key": 123}  # 缺少必需字段
         asyncio.run(self.hook.on_post_execute(ctx))
         # 不应抛异常
+
+
+# ==================================================================
+# sync_to_memory_md.py
+# ==================================================================
+
+from core.memory.sync_to_memory_md import MemoryMdSyncer, SECTION_HEADER, SECTION_FOOTER
+
+
+class TestMemoryMdSyncer(unittest.TestCase):
+    def setUp(self):
+        self.workspace = tempfile.mkdtemp()
+        self.db_path = tempfile.mktemp(suffix=".db")
+        # 创建 MEMORY.md
+        Path(self.workspace, "MEMORY.md").write_text(
+            "# Agent 记忆\n\n## 使命\n负责项目开发和维护\n\n## 技术栈\nPython + SQLite\n"
+        )
+        # 导入测试数据到 AnimaDB
+        db = AnimaDB(self.db_path)
+        db.save_facts_batch([
+            MemoryFact(text="今天完成了 Anima v6.5 的记忆引擎开发，核心架构通过评审", fact_type="experience", agent_id="test", tags=["auto_retain"]),
+            MemoryFact(text="决定采用 RRF 融合算法进行多路检索，k=60 参数验证通过", fact_type="world", agent_id="test", tags=["auto_retain"]),
+            MemoryFact(text="枢衡 CR 提出三个 P0 问题，已全部修复并推送", fact_type="experience", agent_id="test", tags=["auto_retain"]),
+        ])
+
+    def tearDown(self):
+        shutil.rmtree(self.workspace, ignore_errors=True)
+        try:
+            os.remove(self.db_path)
+        except FileNotFoundError:
+            pass
+
+    def test_dry_run(self):
+        """dry run 不修改文件"""
+        syncer = MemoryMdSyncer("test", self.workspace, self.db_path)
+        original = Path(self.workspace, "MEMORY.md").read_text()
+        stats = syncer.sync(dry_run=True)
+        after = Path(self.workspace, "MEMORY.md").read_text()
+        self.assertEqual(original, after)
+        self.assertGreater(stats["synced"], 0)
+
+    def test_sync_appends_section(self):
+        """同步后 MEMORY.md 包含 AnimaDB section"""
+        syncer = MemoryMdSyncer("test", self.workspace, self.db_path)
+        stats = syncer.sync()
+        content = Path(self.workspace, "MEMORY.md").read_text()
+        self.assertIn(SECTION_HEADER, content)
+        self.assertIn(SECTION_FOOTER, content)
+        self.assertEqual(stats["synced"], 3)
+
+    def test_sync_preserves_original(self):
+        """同步不破坏原有内容"""
+        syncer = MemoryMdSyncer("test", self.workspace, self.db_path)
+        syncer.sync()
+        content = Path(self.workspace, "MEMORY.md").read_text()
+        self.assertIn("## 使命", content)
+        self.assertIn("## 技术栈", content)
+        self.assertIn("负责项目开发和维护", content)
+
+    def test_sync_idempotent(self):
+        """重复同步不会重复写入"""
+        syncer = MemoryMdSyncer("test", self.workspace, self.db_path)
+        syncer.sync()
+        stats2 = syncer.sync()
+        self.assertEqual(stats2["synced"], 0)  # 全部去重跳过
+
+    def test_sync_replaces_section(self):
+        """第二次同步替换已有 section"""
+        syncer = MemoryMdSyncer("test", self.workspace, self.db_path)
+        syncer.sync()
+        content1 = Path(self.workspace, "MEMORY.md").read_text()
+        count1 = content1.count(SECTION_HEADER)
+        syncer.sync()
+        content2 = Path(self.workspace, "MEMORY.md").read_text()
+        count2 = content2.count(SECTION_HEADER)
+        self.assertEqual(count1, 1)
+        self.assertEqual(count2, 1)  # 不会出现两个 section
