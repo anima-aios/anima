@@ -16,7 +16,6 @@ Anima v6.6 — MEMORY.md 智能雕琢器
 
 import logging
 import re
-import shutil
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -251,15 +250,28 @@ class MemorySculptor:
         return "\n".join(signals)
 
     def _safety_check(self, old: str, new: str) -> bool:
-        """确保关键 section 没被 LLM 删掉"""
-        critical_patterns = [
-            "安全约定",
-            "权限边界",
-            "基本信息",
+        """确保关键 section 没被 LLM 删掉（中英双语支持）"""
+        # 提取所有 ## 一级标题
+        import re
+        old_headers = set(re.findall(r'^##\s+(.+)$', old, re.MULTILINE))
+        new_headers = set(re.findall(r'^##\s+(.+)$', new, re.MULTILINE))
+
+        # 中英双语关键 section 列表
+        critical_aliases = [
+            ("安全约定", "Security"),
+            ("权限边界", "Permissions"),
+            ("基本信息", "Identity"),
         ]
-        for pattern in critical_patterns:
-            if pattern in old and pattern not in new:
-                logger.error(f"Critical section missing: {pattern}")
+
+        for cn, en in critical_aliases:
+            # 判断旧版是否有这个 section（中文或英文）
+            old_has = any(h for h in old_headers if cn in h or en.lower() in h.lower())
+            if not old_has:
+                continue
+            # 判断新版是否保留了这个 section
+            new_has = any(h for h in new_headers if cn in h or en.lower() in h.lower())
+            if not new_has:
+                logger.error(f"Critical section missing: {cn}/{en}")
                 return False
         return True
 

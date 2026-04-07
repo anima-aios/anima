@@ -215,6 +215,7 @@ class BackgroundWriter(threading.Thread):
             return
 
         new_items = []
+        kept_lines = []  # 未处理的行保留下来
         seen_count = 0
 
         for line in lines:
@@ -222,31 +223,33 @@ class BackgroundWriter(threading.Thread):
                 continue
             item = RetainItem.from_json(line)
             if item is None:
+                kept_lines.append(line)  # 格式错误的行也保留
                 continue
 
             if self._deduper.is_duplicate(item.content):
                 seen_count += 1
+                kept_lines.append(line)  # 重复的行保留
+                continue
+
+            if not all_remaining and len(new_items) >= self.batch_size:
+                kept_lines.append(line)  # 超过批量的行保留，不处理
                 continue
 
             new_items.append(item)
 
-            if not all_remaining and len(new_items) >= self.batch_size:
-                break
-
         if new_items:
             self._write_batch(new_items)
 
-        # 处理完删除临时文件
-        try:
-            tmp_path.unlink()
-        except OSError:
-            pass
-
-        # 回写保留的行（去除已处理的）
+        # 先写回保留的行，再删临时文件（原子性）
         try:
             self.queue_path.write_text("\n".join(kept_lines) + "\n", encoding="utf-8")
         except Exception as e:
             logger.warning(f"Failed to rewrite queue file: {e}")
+
+        try:
+            tmp_path.unlink()
+        except OSError:
+            pass
 
         with self._lock:
             self._stats["read"] += len(new_items) + seen_count

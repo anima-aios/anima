@@ -74,18 +74,26 @@ class MemoryMdSyncer:
         existing_hashes = self._extract_content_hashes(content)
 
         # 3. 从 AnimaDB 取最近 N 天的记忆
-        cutoff = (datetime.now() - timedelta(days=days)).isoformat()
+        cutoff_dt = datetime.now() - timedelta(days=days)
         facts = self.db.get_facts(
             agent_id=self.agent_id,
-            limit=MAX_SYNC_ITEMS * 2,  # 多取一些，去重后可能不够
+            limit=MAX_SYNC_ITEMS * 2,
         )
 
-        # 按创建时间过滤 + 只取 auto_retain 标签的
+        # 按创建时间过滤（datetime 对象比较，防字符串格式不一致）
         recent_facts = []
         for f in facts:
-            if f.created_at and f.created_at >= cutoff:
-                recent_facts.append(f)
-            elif "auto_retain" in (f.tags or []):
+            in_window = False
+            if f.created_at:
+                try:
+                    # 统一去掉时区后缀做比较（如 "+08:00" → "+08:00"）
+                    created_str = f.created_at.split("+")[0].split("Z")[0].rstrip("-")
+                    created_dt = datetime.fromisoformat(created_str)
+                    in_window = created_dt >= cutoff_dt
+                except (ValueError, TypeError):
+                    pass
+            # auto_retain 标签的优先保留，但也受时间窗口限制
+            if in_window or ("auto_retain" in (f.tags or []) and f.created_at):
                 recent_facts.append(f)
 
         # 4. 去重 + 格式化
