@@ -62,6 +62,12 @@ Here are the most recent daily logs:
 {recent_logs}
 </recent_logs>
 
+Here are OpenClaw Dreaming signals (items the system deemed important enough to promote):
+
+<dreaming_signals>
+{dreaming_signals}
+</dreaming_signals>
+
 Current date: {current_date}
 
 Please sculpt a new MEMORY.md that:
@@ -69,8 +75,9 @@ Please sculpt a new MEMORY.md that:
 2. Updates project status to reflect the latest progress
 3. Removes outdated task lists and completed items
 4. Adds key recent events and decisions from AnimaDB
-5. Compresses old growth records into brief summaries
-6. Stays under {target_size} characters"""
+5. PRIORITIZE items from dreaming_signals — these are system-verified important memories
+6. Compresses old growth records into brief summaries
+7. Stays under {target_size} characters"""
 
 
 class MemorySculptor:
@@ -108,6 +115,7 @@ class MemorySculptor:
 
         recent_memories = self._get_recent_memories(days)
         recent_logs = self._get_recent_logs(days=3)
+        dreaming_signals = self._get_dreaming_signals()
 
         # 2. LLM 雕琢
         if self.llm._backend == "none":
@@ -123,6 +131,7 @@ class MemorySculptor:
             current_memory=current_memory[:MAX_SIZE],
             recent_memories=recent_memories[:3000],
             recent_logs=recent_logs[:2000],
+            dreaming_signals=dreaming_signals[:2000],
             current_date=datetime.now().strftime("%Y-%m-%d"),
             target_size=TARGET_SIZE,
             days=days,
@@ -186,6 +195,60 @@ class MemorySculptor:
             content = log.read_text(encoding="utf-8")[:1000]
             result.append(f"### {log.stem}\n{content}")
         return "\n\n".join(result)
+
+    def _get_dreaming_signals(self) -> str:
+        """
+        读取 OpenClaw Dreaming 信号。
+
+        来源：
+        1. DREAMS.md — Dream Diary，包含 Deep Sleep promoted entries
+        2. memory/dreaming/deep/ — 可选的 Deep 阶段输出
+        
+        这些是 OpenClaw 系统认为值得长期记忆的条目，
+        sculpt 时应该优先保留。
+        """
+        signals = []
+
+        # 1. 读 DREAMS.md
+        dreams_md = self.workspace / "DREAMS.md"
+        if dreams_md.exists():
+            try:
+                content = dreams_md.read_text(encoding="utf-8")
+                # 提取 ## Deep Sleep 块
+                deep_match = re.search(
+                    r'## Deep Sleep\n(.*?)(?=\n## |\Z)', content, re.DOTALL,
+                )
+                if deep_match:
+                    signals.append("[Deep Sleep promoted entries]")
+                    signals.append(deep_match.group(1).strip()[:1000])
+
+                # 提取最近的 diary entries
+                diary_lines = []
+                for line in content.split("\n"):
+                    line = line.strip()
+                    if line and not line.startswith("#") and len(line) > 20:
+                        diary_lines.append(f"- {line[:200]}")
+                if diary_lines:
+                    signals.append("[Dream Diary insights]")
+                    signals.extend(diary_lines[-10:])  # 最近 10 条
+            except Exception as e:
+                logger.debug(f"Failed to read DREAMS.md: {e}")
+
+        # 2. 读 memory/dreaming/deep/ 目录
+        deep_dir = self.workspace / "memory" / "dreaming" / "deep"
+        if deep_dir.exists():
+            deep_files = sorted(deep_dir.glob("*.md"), reverse=True)[:3]
+            for f in deep_files:
+                try:
+                    content = f.read_text(encoding="utf-8")[:500]
+                    signals.append(f"[Deep {f.stem}] {content}")
+                except Exception:
+                    pass
+
+        if not signals:
+            return "(No dreaming signals available — dreaming may be disabled)"
+
+        return "\n".join(signals)
 
     def _safety_check(self, old: str, new: str) -> bool:
         """确保关键 section 没被 LLM 删掉"""
